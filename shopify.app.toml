@@ -7,7 +7,7 @@ embedded = true
 automatically_update_urls_on_dev = true
 
 [webhooks]
-api_version = "2025-10"
+api_version = "2026-10"
 
   [[webhooks.subscriptions]]
   topics = [ "app/uninstalled" ]
@@ -30,3 +30,6 @@ prefix = "apps"
 subpath = "vadertek-timer"
 url = "https://varertek-wheel.onrender.com/proxy/vadertek-timer"
 
+[network_access]
+allowed_sources = ["https://fonts.googleapis.com", "https://fonts.gstatic.com"]
+allowed_navigation_hosts = []
