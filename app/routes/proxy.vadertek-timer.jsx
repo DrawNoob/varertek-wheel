@@ -1,5 +1,7 @@
 ﻿// app/routes/proxy.vadertek-timer.jsx
 
+import { enqueueEvent, flushEvents } from "../event-buffer.server";
+import { getStorefrontConfig } from "../storefront-config.server";
 import { getTenantPrisma } from "../tenant-db.server";
 import { authenticate } from "../shopify.server";
 
@@ -27,25 +29,7 @@ export async function loader({ request }) {
     console.error("APP PROXY LOADER: no shop in session");
   } else {
     try {
-      const prisma = await getTenantPrisma(shop);
-      const [countdownRecord, wheel] = await Promise.all([
-        prisma.countdownSetting.findUnique({ where: { shop } }),
-        prisma.wheelSetting.findUnique({ where: { shop } }),
-      ]);
-
-      endDate = countdownRecord?.endDate ?? null;
-
-      if (wheel) {
-        const rawSegments = [
-          wheel.segment1,
-          wheel.segment2,
-          wheel.segment3,
-          wheel.segment4,
-          wheel.segment5,
-          wheel.segment6,
-        ];
-        wheelSegments = rawSegments.filter((segment) => segment?.enabled !== false);
-      }
+      ({ endDate, wheelSegments } = await getStorefrontConfig(shop));
     } catch (e) {
       console.error("APP PROXY LOADER DB error", e);
     }
@@ -99,7 +83,6 @@ export async function action({ request }) {
   }
 
   const intent = body.intent || null;
-  const prisma = await getTenantPrisma(shop);
   // -------------------------------------------------------------------
   // 0) Track analytics events (page views, product clicks, add to cart)
   // -------------------------------------------------------------------
@@ -114,21 +97,16 @@ export async function action({ request }) {
       return json({ ok: false }, 400);
     }
 
-    try {
-      await prisma.userEvent.create({
-        data: {
-          shop,
-          email,
-          eventType,
-          url,
-          productHandle,
-          deviceType,
-          eventData: body.eventData || null,
-        },
-      });
-    } catch (e) {
-      console.error("APP PROXY ANALYTICS DB error", e);
-    }
+    // Пишемо в буфер, а не в базу, щоб перегляди сторінок не будили Neon.
+    enqueueEvent({
+      shop,
+      email,
+      eventType,
+      url,
+      productHandle,
+      deviceType,
+      eventData: body.eventData || null,
+    });
 
     return json({ ok: true });
   }
@@ -137,23 +115,44 @@ export async function action({ request }) {
   // 1️⃣ НОВИЙ INTENT → КОЛЕСО ФОРТУНИ (створення знижки)
   // -------------------------------------------------------------------
   if (intent === "wheelSpin") {
+    const trackWheel = (eventType, emailValue, eventData = null) =>
+      enqueueEvent({
+        shop,
+        email: emailValue || "non-logged-in",
+        eventType,
+        url: "/apps/vadertek-timer",
+        deviceType: body.device_type || null,
+        eventData,
+      });
+
     const hp = String(body.hp || "").trim();
     if (hp) {
-      return json({ ok: false, message: "Підозріла активність." }, 200);
+      console.warn("wheelSpin honeypot filled", {
+        shop,
+        hpLength: hp.length,
+      });
+      trackWheel("wheel_spin_honeypot", body.email?.trim() || null, {
+        reason: "honeypot_filled",
+        hpLength: hp.length,
+      });
     }
     const email = body.email?.trim() || null;
     const emailRegex =
       /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,63}$/i;
 
     if (!email) {
+      trackWheel("wheel_spin_reject", email, { reason: "email_required" });
       return json({ ok: false, message: "Email required." }, 400);
     }
     if (!emailRegex.test(email)) {
+      trackWheel("wheel_spin_reject", email, { reason: "bad_email" });
       return json(
         { ok: false, message: "Введіть коректний email." },
         400,
       );
     }
+
+    const prisma = await getTenantPrisma(shop);
 
     // Перевірка на дубль — уже отримував код
     const existing = await prisma.countdownAnswer.findFirst({
@@ -161,6 +160,10 @@ export async function action({ request }) {
     });
 
     if (existing) {
+      trackWheel("wheel_spin_reject", email, {
+        reason: "already_used_email",
+        existingCode: existing.discountCode || null,
+      });
       return json({
         ok: false,
         message: "Цей email вже використовував колесо.",
@@ -173,6 +176,7 @@ export async function action({ request }) {
     const wheel = await prisma.wheelSetting.findUnique({ where: { shop } });
 
     if (!wheel) {
+      trackWheel("wheel_spin_reject", email, { reason: "wheel_not_configured" });
       return json({
         ok: false,
         message: "Колесо не налаштовано.",
@@ -189,6 +193,7 @@ export async function action({ request }) {
     ].filter((segment) => segment?.enabled !== false);
 
     if (!segments.length) {
+      trackWheel("wheel_spin_reject", email, { reason: "no_active_segments" });
       return json({
         ok: false,
         message: "Нема активних секторів для колеса.",
@@ -200,6 +205,7 @@ export async function action({ request }) {
       (segment) => !Number.isFinite(segment.chance) || segment.chance < 0,
     );
     if (invalidChance) {
+      trackWheel("wheel_spin_reject", email, { reason: "invalid_segment_chances" });
       return json({
         ok: false,
         message: "Некоректні значення шансів. Має бути число >= 0.",
@@ -209,12 +215,14 @@ export async function action({ request }) {
     const total = segments.reduce((sum, s) => sum + (s.chance || 0), 0);
 
     if (total === 0) {
+      trackWheel("wheel_spin_reject", email, { reason: "zero_total_chance" });
       return json({
         ok: false,
         message: "Шанси секторів = 0.",
       });
     }
     if (Math.abs(total - 100) > 0.0001) {
+      trackWheel("wheel_spin_reject", email, { reason: "chance_sum_not_100", total });
       return json({
         ok: false,
         message: "Сума шансів має дорівнювати 100%.",
@@ -247,6 +255,7 @@ export async function action({ request }) {
       console.error(
         "No admin client from authenticate.public.appProxy. Is app installed on this shop?",
       );
+      trackWheel("wheel_spin_reject", email, { reason: "no_admin_client" });
       return json(
         {
           ok: false,
@@ -388,6 +397,7 @@ export async function action({ request }) {
     try {
       const customerId = await getOrCreateCustomerIdByEmail(email);
       if (!customerId) {
+        trackWheel("wheel_spin_reject", email, { reason: "customer_create_failed" });
         return json(
           { ok: false, message: "Не вдалося створити customer для email." },
           200,
@@ -395,11 +405,18 @@ export async function action({ request }) {
       }
 
       // CHANGE POINT: HANDLE КОЛЕКЦІЇ ДЛЯ ЗНИЖКИ
-      const collectionHandle = "sets-cherie";
+      const collectionHandle = process.env.WHEEL_COLLECTION_HANDLE || "sets-cherie";
       const collectionId = await getCollectionIdByHandle(collectionHandle);
       if (!collectionId) {
+        trackWheel("wheel_spin_reject", email, {
+          reason: "collection_not_found",
+          collectionHandle,
+        });
         return json(
-          { ok: false, message: "Колекція для знижки не знайдена." },
+          {
+            ok: false,
+            message: `Колекція для знижки не знайдена (handle: ${collectionHandle}).`,
+          },
           200,
         );
       }
@@ -486,6 +503,10 @@ export async function action({ request }) {
 
       if (errs?.length) {
         console.error("Discount errors:", errs);
+        trackWheel("wheel_spin_reject", email, {
+          reason: "discount_create_failed",
+          errorMessage: errs[0].message || "unknown error",
+        });
         return json(
           {
             ok: false,
@@ -500,6 +521,10 @@ export async function action({ request }) {
       await setCustomerWheelMetafields(customerId, chosen.label, code);
     } catch (err) {
       console.error("Shopify discount create ERROR:", err);
+      trackWheel("wheel_spin_reject", email, {
+        reason: "discount_create_exception",
+        errorMessage: String(err?.message || err),
+      });
       return json(
         {
           ok: false,
@@ -523,6 +548,13 @@ export async function action({ request }) {
         deviceType: body.device_type || null,
       },
     });
+    trackWheel("wheel_spin_success", email, {
+      label: chosen.label,
+      discountType: chosen.discountType || null,
+      discountValue: chosen.discountValue || null,
+    });
+    // База вже не спить, тож заодно записуємо накопичені події.
+    void flushEvents();
 
     // -------------------------------------------------------------------
     // 4️⃣ ВІДПОВІДЬ ДЛЯ ФРОНТА
@@ -549,6 +581,7 @@ export async function action({ request }) {
   }
 
   try {
+    const prisma = await getTenantPrisma(shop);
     await prisma.countdownAnswer.create({
       data: {
         shop,

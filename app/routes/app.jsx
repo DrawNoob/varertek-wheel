@@ -25,6 +25,7 @@ export default function App() {
         <s-link href="/app/analytics">Analytics</s-link>
         <s-link href="/app/timer">Timer</s-link>
         <s-link href="/app/wheel">Wheel</s-link>
+        <s-link href="/app/health">Health</s-link>
         <s-link href="/app/settings">Settings</s-link>
         <s-link href="/app/changes">Changes</s-link>
       </s-app-nav>

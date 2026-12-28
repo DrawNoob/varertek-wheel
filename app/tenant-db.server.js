@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
-import { PrismaClient } from "@prisma/client";
-import prisma from "./db.server";
+import prisma, { createPrismaClient } from "./db.server";
 
 const globalForTenant = global;
 if (!globalForTenant.tenantPrismaClients) {
@@ -37,12 +36,17 @@ export async function ensureTenantDatabase(shop) {
 }
 
 export async function getTenantPrisma(shop) {
+  // Адреса бази не змінюється, тож не шукаємо її в основній базі щоразу.
+  if (tenantPrismaClients.has(shop)) {
+    return tenantPrismaClients.get(shop);
+  }
+
   const databaseUrl = await ensureTenantDatabase(shop);
 
   if (!tenantPrismaClients.has(shop)) {
     tenantPrismaClients.set(
       shop,
-      new PrismaClient({
+      createPrismaClient({
         datasources: {
           db: { url: databaseUrl },
         },

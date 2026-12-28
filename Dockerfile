@@ -15,4 +15,5 @@ COPY . .
 
 RUN npm run build
 
-CMD ["npm", "run", "docker-start"]
+# exec: сигнал зупинки має дійти до Node, щоб він встиг зберегти буфер подій.
+CMD ["sh", "-c", "npm run setup && exec node_modules/.bin/react-router-serve ./build/server/index.js"]
