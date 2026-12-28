@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Form, useLoaderData, useLocation, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
+import { flushEvents } from "../event-buffer.server";
 import { getTenantPrisma } from "../tenant-db.server";
 
 const MAX_TOOLTIP_ITEMS = 20;
@@ -141,6 +142,7 @@ function buildCompareRange(range) {
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const shop = session.shop;
+  await flushEvents();
   const prisma = await getTenantPrisma(shop);
   const url = new URL(request.url);
   const range = buildRange(url);

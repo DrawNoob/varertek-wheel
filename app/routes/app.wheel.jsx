@@ -6,6 +6,7 @@
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
+import { invalidateStorefrontConfig } from "../storefront-config.server";
 import { getTenantPrisma } from "../tenant-db.server";
 import { CountdownAnswersPage } from "../components/CountdownAnswersPage";
 
@@ -127,6 +128,7 @@ export async function action({ request }) {
       update: payload,
       create: { shop, ...payload },
     });
+    invalidateStorefrontConfig(shop);
 
     return { okWheel: true };
   } catch (e) {

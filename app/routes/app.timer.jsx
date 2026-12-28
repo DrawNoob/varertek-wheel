@@ -6,6 +6,7 @@
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
+import { invalidateStorefrontConfig } from "../storefront-config.server";
 import { getTenantPrisma } from "../tenant-db.server";
 
 async function fetchShopTimezone(admin) {
@@ -126,6 +127,7 @@ export async function action({ request }) {
       update: { endDate: isoValue },
       create: { shop, endDate: isoValue },
     });
+    invalidateStorefrontConfig(shop);
 
     return { ok: true };
   } catch (e) {

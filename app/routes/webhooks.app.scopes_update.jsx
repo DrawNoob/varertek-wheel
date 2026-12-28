@@ -1,4 +1,4 @@
-import { authenticate } from "../shopify.server";
+import { authenticate, sessionStorage } from "../shopify.server";
 import { prisma } from "../db.server";
 
 export const action = async ({ request }) => {
@@ -16,6 +16,7 @@ export const action = async ({ request }) => {
         scope: current.toString(),
       },
     });
+    sessionStorage.invalidateShop(shop);
   }
 
   return new Response();

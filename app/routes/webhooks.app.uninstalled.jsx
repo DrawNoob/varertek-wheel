@@ -1,4 +1,4 @@
-import { authenticate } from "../shopify.server";
+import { authenticate, sessionStorage } from "../shopify.server";
 import { prisma } from "../db.server";
 
 export const action = async ({ request }) => {
@@ -10,6 +10,7 @@ export const action = async ({ request }) => {
   // If this webhook already ran, the session may have been deleted previously.
   if (session) {
     await prisma.session.deleteMany({ where: { shop } });
+    sessionStorage.invalidateShop(shop);
   }
 
   return new Response();
